@@ -1,0 +1,59 @@
+KernelModuleArbiter 验收证据复跑（逻辑时钟 2026-12-05T09:00:00Z ）
+
+================ 证据1：同一模块两次并发提交 ================
+  并发提交 #1: 被拒 -> module already loaded (errors.Is(ErrModuleLoaded)=true)
+  并发提交 #2: 成功 -> name=alpha generation=1 version=1.0.0 signer=signer-a parameters=map[mode:safe]
+  汇总: 成功数=1 (期望1) LoadedCount=1 ApprovalCount=0 Lookup=true generation=1
+  -- 附：同一模块两次请求携带不同参数，后一次替换前一次审批 --
+  第二次 Request 决策: status=approved expiresAt=2026-12-05T09:10:00Z ApprovalCount=1
+  Commit 载入唯一记录: generation=1 mode="second-params" (期望 second-params) LoadedCount=1
+  对已载入模块再次 Commit: module already loaded (errors.Is(ErrModuleLoaded)=true)
+
+================ 证据2：依赖未装载时提交被拒 ================
+  Request(demo, depends=[dep-a]) 校验通过并生成审批: status=approved expiresAt=2026-12-05T09:10:00Z
+  提交前: ApprovalCount=1 LoadedCount=0
+  Commit(demo) 返回错误: module dependency not loaded
+  错误码核对: errors.Is(err, ErrDependencyMissing)=true
+  失败后状态: ApprovalCount=1 (审批未消耗) LoadedCount=0
+  -- 补齐依赖后再次提交（同一审批仍有效） --
+  dep-a 载入后 Commit(demo) 成功: generation=1 depends=[dep-a] signer=signer-a
+  最终: LoadedCount=2 ApprovalCount=0
+
+================ 证据3：卸载受阻后释放租约的计数变化 ================
+  AcquireUse(alpha): leaseID=lease-1 module=alpha generation=1 acquiredAt=2026-12-05T09:00:00Z
+  租约签发后 InUseCount(alpha)=1 LoadedCount=1
+  带租约 Unload(alpha): module still in use (errors.Is(ErrModuleInUse)=true)
+  受阻后状态不变: InUseCount(alpha)=1 LoadedCount=1
+  ReleaseUse(lease-1) 成功
+  释放后计数变化: InUseCount(alpha)=0 (1 -> 0) LoadedCount=1
+  重复 ReleaseUse 同一租约: module lease is stale (errors.Is(ErrLeaseStale)=true)，计数仍为 0
+  租约清零后 Unload(alpha) 成功: LoadedCount=0 Lookup(alpha)=false
+
+================ 证据4：损坏快照恢复前后的载入集合 ================
+  [源 arbiter] 生成快照前的载入集合:
+  快照前: LoadedCount=2
+    - name=base     version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+    - name=middle   version=1.0.0 generation=1 deps=[base] signer=signer-a uses=1 parameters=map[mode:safe]
+  快照字节数=635，格式前缀={"format":"gsb/kernel-module-arbiter","version":...
+  [目标 arbiter] 损坏恢复前的载入集合（已有状态）:
+  损坏恢复前: LoadedCount=1
+    - name=existing version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+  Restore(垃圾载荷): malformed module snapshot (errors.Is(ErrBadSnapshot)=true)
+  [目标 arbiter] 损坏恢复失败后的载入集合（必须与恢复前一致）:
+  损坏恢复后: LoadedCount=1
+    - name=existing version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+  Restore(合法快照) 整体替换成功，目标载入集合变为:
+  合法恢复后: LoadedCount=2
+    - name=base     version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+    - name=middle   version=1.0.0 generation=1 deps=[base] signer=signer-a uses=1 parameters=map[mode:safe]
+  快照中的租约 lease-1 可在恢复后释放: InUseCount(middle)=0
+  Restore(翻转 1 字节的快照): malformed module snapshot (errors.Is(ErrBadSnapshot)=true)
+  字节损坏恢复失败后: LoadedCount=2
+    - name=base     version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+    - name=middle   version=1.0.0 generation=1 deps=[base] signer=signer-a uses=0 parameters=map[mode:safe]
+  Restore(截断到 3/4 的快照): malformed module snapshot (errors.Is(ErrBadSnapshot)=true)
+  截断恢复失败后: LoadedCount=2
+    - name=base     version=1.0.0 generation=1 deps=[] signer=signer-a uses=0 parameters=map[mode:safe]
+    - name=middle   version=1.0.0 generation=1 deps=[base] signer=signer-a uses=0 parameters=map[mode:safe]
+
+全部证据场景执行完成。
